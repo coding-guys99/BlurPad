@@ -1,5 +1,19 @@
 # BlurPad Development Log
 
+## v1.4.2 — 2026-12-07
+
+### Fixed — Custom output dimensions and subject cropping
+- Fixed Subject Focus incorrectly using `cover` for the main photo, which cropped non-square originals when choosing square or other custom output dimensions.
+- The sharp main photo and its AI subject mask now share the same `contain` transform, preserving the complete source image and aspect ratio.
+- An independently rendered duplicated background uses `cover` to fill unused output space; only the background extension can crop, never the original foreground.
+- Blur can be enabled or disabled without changing the main image framing.
+- The same renderer is shared by live preview, individual output, and batch ZIP.
+- Bumped the Subject Focus module cache key to v1.4.2.
+
+### Validation
+- JavaScript syntax passed; simulated Canvas placement confirmed a 16:9 image is fully contained in square output with matching mask coordinates.
+- Real-browser visual verification remains pending.
+
 ## v1.4.1 — 2026-12-07
 
 ### Fixed — Subject Focus memory failure
