@@ -1,5 +1,17 @@
 # BlurPad Development Log
 
+## v1.2.5 — 2026-12-07
+
+### Added
+- Added “Blur Extended Background” checkbox to the Image tab (enabled by default).
+- Turning it off keeps the extended duplicated background sharp without changing the centered foreground.
+- Background blur strength is disabled when the checkbox is off; zero blur now stays zero instead of reverting to its default.
+- Added Traditional Chinese and English descriptions distinguishing duplicate-background blur from subject-aware masking.
+
+### Skill integration
+- Professional Image Composer v3.4.0 documents BlurPad as an optional complementary browser-based framing, watermark, QR and batch tool.
+- True “blur outside the actual subject” still uses verified subject masking through the Skill's subject-focus route; BlurPad's toggle does not claim to automatically segment subjects.
+
 ## v1.2.4 — 2026-10-08
 
 ### Fixed
