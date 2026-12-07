@@ -1,5 +1,29 @@
 # BlurPad Development Log
 
+## v1.3.0 — 2026-12-07
+
+### Added — AI Subject Focus
+- Added an image mode selector: Extended Background (existing behavior) or Subject Focus (new).
+- Subject Focus detects the main person/object using a local browser-side segmentation model and blurs only outside the detected silhouette.
+- Original source pixels are used for the sharp foreground layer; AI only produces the alpha mask, not a generated replacement image.
+- The existing “Blur Extended Background” checkbox and blur slider control subject-focus background blur too; turning blur off avoids model inference.
+- Same Subject Focus rendering is used for live preview, single export and sequential batch ZIP.
+- Subject masks are cached per selected File to avoid repeating inference for each slider change/export.
+- Stale preview results are discarded when newer preview requests supersede them.
+- Image decode / mask / model errors stop the affected export rather than returning a blank or black image.
+- Subject Focus runs on device and downloads its model on first use (a large download, with higher memory needs); no source photo is sent to a segmentation API.
+
+### Licensing and scope
+- Uses BiRefNet Lite ONNX weights from `onnx-community/BiRefNet_lite-ONNX` (model card: MIT) via Hugging Face Transformers.js (Apache-2.0).
+- New mask-based focus is opt-in, and distinct from the original duplicated-background BlurPad layout.
+- Main-subject segmentation is not a guaranteed semantic selection tool; ambiguous/multiple subjects may require a different tool.
+- RAW/DNG behavior still depends on the locally available decoder, and the source can fall back to its embedded preview.
+
+### Delivery and validation
+- Added `subject-focus.js` as a dedicated renderer/segmentation module.
+- Bumped app, i18n and new module script URLs to v1.3.0.
+- JavaScript syntax and HTML wiring checked. No real-browser/model-inference or photo-specific visual acceptance test has been completed yet.
+
 ## v1.2.5 — 2026-12-07
 
 ### Added
