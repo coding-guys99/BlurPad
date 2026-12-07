@@ -2,98 +2,157 @@
 // On-device saliency segmentation (MIT model: onnx-community/BiRefNet_lite-ONNX).
 // The module is fetched only after the user selects Subject Focus and a photo is available.
 (() => {
-  const MODEL_ID = "onnx-community/BiRefNet_lite-ONNX";
+  // This 512px ONNX export is explicitly tested in browser WebGPU and WASM.
+  // The previous 1024px BiRefNet model exhausts ONNX Runtime's memory at OrtRun.
+  const MODEL_ID = "studioludens/birefnet-lite-512";
   const RUNTIME = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/+esm";
+  const MODEL_SIDE = 512;
   let enginePromise = null;
   let maskCache = new WeakMap();
-  let generation = 0;
+  let inferenceQueue = Promise.resolve();
 
   function report(message) {
     const el = document.getElementById("focusStatus");
     if (el) el.textContent = message;
   }
 
+  function isMemoryError(error) {
+    const text = String(error?.message || error || "");
+    return /bad_alloc|out.of.memory|memory allocation|OrtRun|cannot allocate/i.test(text);
+  }
+
   async function loadEngine() {
     if (enginePromise) return enginePromise;
-    report("正在載入主體辨識模型（首次使用需下載較大的模型檔）…");
+    report("正在載入 512px 主體辨識模型（首次使用需下載模型）…");
     enginePromise = (async () => {
-      const { AutoModel, AutoProcessor, RawImage } = await import(RUNTIME);
-      const model = await AutoModel.from_pretrained(MODEL_ID, {
-        dtype: "fp32",
-        device: "wasm",
+      const { AutoModel, AutoProcessor } = await import(RUNTIME);
+      const hasWebGPU = !!navigator.gpu;
+      const device = hasWebGPU ? "webgpu" : "wasm";
+      const dtype = hasWebGPU ? "fp16" : "fp32";
+      const load = async (backend, precision) => AutoModel.from_pretrained(MODEL_ID, {
+        dtype: precision,
+        device: backend,
         progress_callback: (event) => {
           if (event?.status === "progress" && Number.isFinite(event.progress)) {
             report("正在下載主體辨識模型：" + Math.round(event.progress) + "%");
           }
-        },
+        }
       });
+      let model;
+      let backend = device;
+      try {
+        model = await load(device, dtype);
+      } catch (error) {
+        if (!hasWebGPU || isMemoryError(error)) throw error;
+        report("WebGPU 不可用，改用 CPU 模型…");
+        backend = "wasm";
+        model = await load("wasm", "fp32");
+      }
       const processor = await AutoProcessor.from_pretrained(MODEL_ID);
-      return { model, processor, RawImage };
+      report("模型已就緒（" + backend.toUpperCase() + "）");
+      return { model, processor };
     })().catch((error) => {
       enginePromise = null;
-      throw new Error("模型載入失敗：" + (error?.message || error));
+      const note = isMemoryError(error)
+        ? "模型記憶體不足。請關閉其他分頁，或切換回「延伸背景」模式。"
+        : "模型載入失敗：" + (error?.message || error);
+      report(note);
+      throw new Error(note);
     });
     return enginePromise;
+  }
+
+  function maskCanvasFromLogits(logits, width, height) {
+    const dims = logits?.dims || [];
+    const data = logits?.data;
+    const area = MODEL_SIDE * MODEL_SIDE;
+    if (!data || !Number.isFinite(data.length) || data.length !== area || !Array.isArray(dims) && !dims?.length) {
+      throw new Error("主體辨識模型回傳不正確的遮罩資料");
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = MODEL_SIDE;
+    canvas.height = MODEL_SIDE;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("無法建立主體遮罩");
+
+    const pixels = new Uint8ClampedArray(area * 4);
+    let coverage = 0;
+    // The model produces raw logits, NOT output_image. Use sigmoid to recover
+    // probability alpha, then scale back to source aspect via Canvas.
+    for (let i = 0; i < area; i++) {
+      const x = Number(data[i]);
+      if (!Number.isFinite(x)) throw new Error("遮罩包含無效值");
+      const alpha = 1 / (1 + Math.exp(-x));
+      const v = Math.round(alpha * 255);
+      pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255;
+      pixels[i * 4 + 3] = v;
+      coverage += alpha;
+    }
+    coverage /= area;
+    if (coverage <= 0.005 || coverage >= 0.995) {
+      throw new Error("主體辨識結果異常，請換一張照片或使用延伸背景模式");
+    }
+    ctx.putImageData(new ImageData(pixels, MODEL_SIDE, MODEL_SIDE), 0, 0);
+    const sourceMask = document.createElement("canvas");
+    sourceMask.width = width;
+    sourceMask.height = height;
+    const sc = sourceMask.getContext("2d");
+    if (!sc) throw new Error("無法縮放主體遮罩");
+    sc.imageSmoothingEnabled = true;
+    sc.imageSmoothingQuality = "high";
+    sc.drawImage(canvas, 0, 0, width, height);
+    return sourceMask;
+  }
+
+  async function computeMask(file, source) {
+    const { model, processor } = await loadEngine();
+    const sw = Number(source.naturalWidth || source.width);
+    const sh = Number(source.naturalHeight || source.height);
+    if (!sw || !sh) throw new Error("照片讀取失敗，無法辨識主體");
+
+    report("正在辨識主體輪廓…");
+    // Constrain both preprocessing and postprocessing to a fixed, small canvas.
+    // The processor will normalize/resize it to the model's 512x512 input.
+    const imageCanvas = document.createElement("canvas");
+    const scale = Math.min(1, MODEL_SIDE / Math.max(sw, sh));
+    imageCanvas.width = Math.max(1, Math.round(sw * scale));
+    imageCanvas.height = Math.max(1, Math.round(sh * scale));
+    const ic = imageCanvas.getContext("2d");
+    if (!ic) throw new Error("無法產生辨識預覽");
+    ic.drawImage(source, 0, 0, imageCanvas.width, imageCanvas.height);
+    const png = await new Promise(resolve => imageCanvas.toBlob(resolve, "image/png"));
+    if (!png) throw new Error("無法準備主體辨識圖片");
+    const url = URL.createObjectURL(png);
+
+    try {
+      const { RawImage } = await import(RUNTIME);
+      const img = await RawImage.fromURL(url);
+      const { pixel_values } = await processor(img);
+      const result = await model({ input_image: pixel_values });
+      // The 512 export returns { logits }, unlike the old 1024 export.
+      const logits = result?.logits || result?.output_image;
+      if (!logits) throw new Error("模型沒有傳回主體遮罩");
+      const mask = maskCanvasFromLogits(logits, imageCanvas.width, imageCanvas.height);
+      report("主體辨識完成（512px 模型）");
+      return mask;
+    } catch (error) {
+      if (isMemoryError(error)) {
+        throw new Error("AI 主體辨識記憶體不足，請關閉其他分頁或切換「延伸背景」模式。");
+      }
+      throw error;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   }
 
   async function maskForFile(file, source) {
     if (!file) throw new Error("沒有可辨識的圖片");
     if (maskCache.has(file)) return maskCache.get(file);
 
-    const task = (async () => {
-      const { model, processor, RawImage } = await loadEngine();
-      report("正在辨識主體輪廓…");
-      // Use a small source image to bound inference and memory, without altering
-      // the original pixels used by the final composite.
-      const maxSide = 1024;
-      const sw = Number(source.naturalWidth || source.width);
-      const sh = Number(source.naturalHeight || source.height);
-      if (!sw || !sh) throw new Error("來源圖片無效");
-      const sc = Math.min(1, maxSide / Math.max(sw, sh));
-      const iw = Math.max(1, Math.round(sw * sc));
-      const ih = Math.max(1, Math.round(sh * sc));
-      const sample = document.createElement("canvas");
-      sample.width = iw;
-      sample.height = ih;
-      sample.getContext("2d").drawImage(source, 0, 0, iw, ih);
-
-      const png = await new Promise((resolve) => sample.toBlob(resolve, "image/png"));
-      if (!png) throw new Error("無法準備辨識圖片");
-      const url = URL.createObjectURL(png);
-      try {
-        const img = await RawImage.fromURL(url);
-        const { pixel_values } = await processor(img);
-        const result = await model({ input_image: pixel_values });
-        const tensor = result.output_image?.[0];
-        if (!tensor) throw new Error("模型未傳回主體遮罩");
-        const mask = await RawImage.fromTensor(tensor.sigmoid().mul(255).to("uint8")).resize(iw, ih);
-        const mw = mask.width, mh = mask.height;
-        const src = mask.data;
-        const channels = mask.channels || Math.max(1, Math.round(src.length / (mw * mh)));
-        if (src.length < mw * mh || mw <= 0 || mh <= 0) throw new Error("遮罩資料不完整");
-
-        const pixels = new Uint8ClampedArray(mw * mh * 4);
-        let sum = 0;
-        for (let i = 0; i < mw * mh; i++) {
-          const v = src[i * channels];
-          pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255;
-          pixels[i * 4 + 3] = v;
-          sum += v;
-        }
-        const coverage = sum / (mw * mh * 255);
-        if (coverage < .005 || coverage > .995) throw new Error("無法可靠辨識主體（遮罩範圍異常）");
-
-        const canvas = document.createElement("canvas");
-        canvas.width = mw;
-        canvas.height = mh;
-        canvas.getContext("2d").putImageData(new ImageData(pixels, mw, mh), 0, 0);
-        report("主體辨識完成，可調整背景模糊強度");
-        return canvas;
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    })();
-
+    // All files are serialized: slider updates reuse the same promise, and
+    // separate batch images cannot create simultaneous ONNX inference peaks.
+    const task = inferenceQueue.catch(() => {}).then(() => computeMask(file, source));
+    inferenceQueue = task.then(() => undefined, () => undefined);
     maskCache.set(file, task);
     try { return await task; }
     catch (error) {
