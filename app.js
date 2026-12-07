@@ -779,9 +779,19 @@ straightenNumber?.addEventListener("change", () => updateStraighten(straightenNu
 straightenReset?.addEventListener("click", () => updateStraighten(0));
 
 blur.addEventListener("input", () => blurVal.textContent = blur.value);
+let formatBeforeCutout = null;
 function updateImageModeUi() {
   const cutout = imageMode?.value === "cutout";
-  if (format) format.disabled = cutout;
+  if (format) {
+    if (cutout && formatBeforeCutout === null) {
+      formatBeforeCutout = format.value;
+      format.value = "png";
+    } else if (!cutout && formatBeforeCutout !== null) {
+      format.value = formatBeforeCutout;
+      formatBeforeCutout = null;
+    }
+    format.disabled = cutout;
+  }
   if (quality) quality.disabled = cutout || format?.value !== "jpg";
   if (previewDrop) previewDrop.classList.toggle("is-cutout", cutout);
   if (focusStatus) {
