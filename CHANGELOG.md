@@ -1,5 +1,21 @@
 # BlurPad Development Log
 
+## v1.4.1 — 2026-12-07
+
+### Fixed — Subject Focus memory failure
+- Replaced the incompatible 1024×1024 BiRefNet Lite ONNX model, which can trigger `OrtRun() / std::bad_alloc` in browser WASM, with `studioludens/birefnet-lite-512` (MIT, fixed 512×512).
+- Use WebGPU fp16 where available and WASM fp32 otherwise; fall back to WASM if WebGPU initialization fails (not if an allocation failure occurs).
+- Handle the 512px model's `logits` output explicitly by calculating a sigmoid alpha matte.
+- Serialize inference across different files and reuse one mask promise per file to reduce peak memory usage.
+- Cache per-file inference failures to prevent repeated ONNX crashes when adjusting sliders; selecting another image or refreshing allows a new attempt.
+- Report memory errors clearly and allow users to switch to classic Extended Background mode without losing the source photo.
+- Fixed `BlurPadSubjectFocus.clear()` referencing a removed variable.
+- Bumped the Subject Focus module cache URL to v1.4.1.
+
+### Validation status
+- Source and integration checks completed; browser/runtime inference using a real photo is still required for end-to-end verification.
+- The 512px model uses a lower-resolution mask, so fine strands, glass edges and small equipment details may require manual editing outside BlurPad.
+
 ## v1.4.0 — 2026-12-07
 
 ### Added — Geometry Correction
