@@ -18,7 +18,15 @@
     report("正在載入主體辨識模型（首次使用需下載較大的模型檔）…");
     enginePromise = (async () => {
       const { AutoModel, AutoProcessor, RawImage } = await import(RUNTIME);
-      const model = await AutoModel.from_pretrained(MODEL_ID, { dtype: "fp32", device: "wasm" });
+      const model = await AutoModel.from_pretrained(MODEL_ID, {
+        dtype: "fp32",
+        device: "wasm",
+        progress_callback: (event) => {
+          if (event?.status === "progress" && Number.isFinite(event.progress)) {
+            report("正在下載主體辨識模型：" + Math.round(event.progress) + "%");
+          }
+        },
+      });
       const processor = await AutoProcessor.from_pretrained(MODEL_ID);
       return { model, processor, RawImage };
     })().catch((error) => {
@@ -122,10 +130,24 @@
       blurred.width = width;
       blurred.height = height;
       const bc = blurred.getContext("2d");
-      bc.save();
-      bc.filter = "blur(" + Math.max(.1, radius).toFixed(2) + "px)";
-      cover(bc, source);
-      bc.restore();
+      if (typeof window.detectCanvasFilterWorks === "function" && !window.detectCanvasFilterWorks()) {
+        // Older Safari builds ignore CanvasRenderingContext2D.filter.
+        const base = document.createElement("canvas");
+        base.width = width; base.height = height;
+        cover(base.getContext("2d"), source);
+        const samples = 20, spread = Math.min(80, radius) / 1.5;
+        bc.globalAlpha = 1 / samples;
+        for (let n = 0; n < samples; n++) {
+          const angle = n * Math.PI * 2 / samples;
+          bc.drawImage(base, Math.cos(angle) * spread, Math.sin(angle) * spread);
+        }
+        bc.globalAlpha = 1;
+      } else {
+        bc.save();
+        bc.filter = "blur(" + Math.max(.1, radius).toFixed(2) + "px)";
+        cover(bc, source);
+        bc.restore();
+      }
       ctx.drawImage(blurred, 0, 0);
     } else {
       cover(ctx, source);
