@@ -242,9 +242,40 @@
     if (typeof watermarkFn === "function") watermarkFn(ctx, width, height, options);
   }
 
+  // True alpha cutout: retain original decoded subject pixels and apply the
+  // existing segmentation matte. Never synthesize a replacement subject.
+  // The output canvas MUST be created with alpha:true and encoded as PNG.
+  function cutout(ctx, source, mask, width, height, options = {}) {
+    if (!mask) throw new Error("沒有主體遮罩，無法輸出透明 PNG");
+    const sw = Number(source.naturalWidth || source.width);
+    const sh = Number(source.naturalHeight || source.height);
+    if (!sw || !sh || !width || !height) throw new Error("摳圖尺寸無效");
+    const scale = Math.min(width / sw, height / sh);
+    const dw = sw * scale, dh = sh * scale;
+    const dx = (width - dw) / 2, dy = (height - dh) / 2;
+
+    function place(image) {
+      ctx.save();
+      if (options.mirror) {
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(image, dx, dy, dw, dh);
+      ctx.restore();
+    }
+
+    ctx.clearRect(0, 0, width, height);
+    place(source);
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-in";
+    place(mask);
+    ctx.restore();
+  }
+
   window.BlurPadSubjectFocus = {
     maskForFile,
     draw,
+    cutout,
     report,
     clear() { maskCache = new WeakMap(); failedFiles = new WeakMap(); report(""); },
   };
