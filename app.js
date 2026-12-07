@@ -6,6 +6,7 @@ const DEFAULT_OPTS = {
   blur: 35,
   backgroundBlurEnabled: true,
   imageMode: "extended",
+  straightenAngle: 0,
   bgDim: 0.8,
   bgSat: 0.75,
   format: "jpg",
@@ -37,6 +38,9 @@ const w = $("w"), h = $("h");
 const blur = $("blur"), blurVal = $("blurVal");
 const backgroundBlurEnabled = $("backgroundBlurEnabled");
 const imageMode = $("imageMode");
+const straightenAngle = $("straightenAngle");
+const straightenNumber = $("straightenNumber");
+const straightenReset = $("straightenReset");
 const focusStatus = $("focusStatus");
 const dim = $("dim"), dimVal = $("dimVal");
 const sat = $("sat"), satVal = $("satVal");
@@ -120,6 +124,7 @@ function opts() {
     blur: Number(blur.value),
     backgroundBlurEnabled: backgroundBlurEnabled ? backgroundBlurEnabled.checked : true,
     imageMode: imageMode?.value === "subject" ? "subject" : "extended",
+    straightenAngle: clamp(Number(straightenAngle?.value ?? DEFAULT_OPTS.straightenAngle), -45, 45),
     bgDim: Number(dim.value) || DEFAULT_OPTS.bgDim,
     bgSat: Number(sat.value) || DEFAULT_OPTS.bgSat,
     format: String(format.value || DEFAULT_OPTS.format),
@@ -161,6 +166,8 @@ function applyDefaults() {
   blur.value = DEFAULT_OPTS.blur;
   if (backgroundBlurEnabled) backgroundBlurEnabled.checked = DEFAULT_OPTS.backgroundBlurEnabled;
   if (imageMode) imageMode.value = DEFAULT_OPTS.imageMode;
+  if (straightenAngle) straightenAngle.value = String(DEFAULT_OPTS.straightenAngle);
+  if (straightenNumber) straightenNumber.value = String(DEFAULT_OPTS.straightenAngle);
   if (focusStatus) focusStatus.textContent = "";
   dim.value = DEFAULT_OPTS.bgDim;
   sat.value = DEFAULT_OPTS.bgSat;
@@ -600,6 +607,10 @@ async function renderToBlob(file, o, targetW, targetH, previewMode = false) {
   let fgImg, bgImg;
   try {
     fgImg = await fileToImage(file);
+    const angle = clamp(Number(o.straightenAngle) || 0, -45, 45);
+    const geometry = window.BlurPadGeometry;
+    if (Math.abs(angle) > 0.0001 && !geometry) throw new Error("Geometry module unavailable. Refresh the page.");
+    const correctedImg = Math.abs(angle) > 0.0001 ? geometry.rotateExpanded(fgImg, angle) : fgImg;
     const subjectMode = o.imageMode === "subject";
     bgImg = !subjectMode && bgFile ? await fileToImage(bgFile) : fgImg;
 
@@ -612,12 +623,18 @@ async function renderToBlob(file, o, targetW, targetH, previewMode = false) {
     if (subjectMode) {
       const engine = window.BlurPadSubjectFocus;
       if (!engine) throw new Error("主體辨識功能未載入，請重新整理頁面");
-      const mask = o.backgroundBlurEnabled && o.blur > 0
+      const originalMask = o.backgroundBlurEnabled && o.blur > 0
         ? await engine.maskForFile(file, fgImg)
         : null;
-      engine.draw(ctx, fgImg, mask, targetW, targetH, o, drawWatermarkGroup);
+      const mask = originalMask && Math.abs(angle) > 0.0001
+        ? geometry.rotateExpanded(originalMask, angle)
+        : originalMask;
+      engine.draw(ctx, correctedImg, mask, targetW, targetH, o, drawWatermarkGroup);
     } else {
-      drawBlurPad(ctx, fgImg, bgImg, targetW, targetH, o);
+      // Keep unrotated original as the extended background. Only the sharp
+      // foreground is straightened, so blank rotated corners show the real
+      // background rather than invented pixels or an opaque black wedge.
+      drawBlurPad(ctx, correctedImg, bgImg, targetW, targetH, o);
     }
 
     const fmt = (o.format === "png") ? "image/png" : "image/jpeg";
@@ -744,6 +761,16 @@ if (sizePreset) {
 });
 
 // === Events ===
+function updateStraighten(value) {
+  const angle = Math.round(clamp(value, -45, 45) * 10) / 10;
+  if (straightenAngle) straightenAngle.value = String(angle);
+  if (straightenNumber) straightenNumber.value = String(angle);
+  schedulePreview(110);
+}
+straightenAngle?.addEventListener("input", () => updateStraighten(straightenAngle.value));
+straightenNumber?.addEventListener("change", () => updateStraighten(straightenNumber.value));
+straightenReset?.addEventListener("click", () => updateStraighten(0));
+
 blur.addEventListener("input", () => blurVal.textContent = blur.value);
 if (imageMode) imageMode.addEventListener("change", () => {
   if (focusStatus) focusStatus.textContent = imageMode.value === "subject"
