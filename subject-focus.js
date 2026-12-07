@@ -165,72 +165,78 @@
     }
   }
 
-  // Returns same-scale mask canvas; source contours are preserved with a soft alpha edge.
+  // Preserve the entire source image regardless of output aspect ratio.
+  // A separately blurred cover layer fills the unused canvas area. The
+  // foreground uses contain, and the SAME contain transform is applied to
+  // source and mask so every original corner and the sharp subject survive.
   function draw(ctx, source, mask, width, height, options, watermarkFn) {
     const sw = Number(source.naturalWidth || source.width);
     const sh = Number(source.naturalHeight || source.height);
-    // A straightened source has an expanded canvas. Contain it to avoid
-    // cropping corners; unchanged photos keep the prior full-bleed behavior.
-    const hasStraightening = Math.abs(Number(options.straightenAngle) || 0) > 0.0001;
-    const scale = hasStraightening
-      ? Math.min(width / sw, height / sh)
-      : Math.max(width / sw, height / sh);
-    const dx = (width - sw * scale) / 2;
-    const dy = (height - sh * scale) / 2;
-    const dw = sw * scale, dh = sh * scale;
-    const flipped = !!options.mirror;
-    const radius = Math.max(0, Number(options.blur) || 0) * (width / Math.max(1, Number(options.width) || width));
-    const useBlur = options.backgroundBlurEnabled !== false && radius > 0;
+    if (!sw || !sh || !width || !height) throw new Error("Invalid focus canvas or source dimensions.");
 
-    function cover(drawCtx, thing) {
-      drawCtx.save();
-      if (flipped) { drawCtx.translate(width, 0); drawCtx.scale(-1, 1); }
-      drawCtx.drawImage(thing, dx, dy, dw, dh);
-      drawCtx.restore();
+    const containScale = Math.min(width / sw, height / sh);
+    const coverScale = Math.max(width / sw, height / sh);
+    const fgW = sw * containScale, fgH = sh * containScale;
+    const fgX = (width - fgW) / 2, fgY = (height - fgH) / 2;
+    const bgW = sw * coverScale, bgH = sh * coverScale;
+    const bgX = (width - bgW) / 2, bgY = (height - bgH) / 2;
+
+    const mirror = !!options.mirror;
+    const blur = options.backgroundBlurEnabled !== false && Number(options.blur) > 0;
+    const radius = Math.max(0, Number(options.blur) || 0) *
+      (width / Math.max(1, Number(options.width) || width));
+
+    function place(target, image, x, y, w, h) {
+      target.save();
+      if (mirror) {
+        target.translate(width, 0);
+        target.scale(-1, 1);
+      }
+      target.drawImage(image, x, y, w, h);
+      target.restore();
     }
 
-    // First layer: original image or blurred original image.
     ctx.fillStyle = "#fff";
     ctx.fillRect(0, 0, width, height);
-    if (useBlur) {
-      const blurred = document.createElement("canvas");
-      blurred.width = width;
-      blurred.height = height;
-      const bc = blurred.getContext("2d");
-      if (typeof window.detectCanvasFilterWorks === "function" && !window.detectCanvasFilterWorks()) {
-        // Older Safari builds ignore CanvasRenderingContext2D.filter.
-        const base = document.createElement("canvas");
-        base.width = width; base.height = height;
-        cover(base.getContext("2d"), source);
-        const samples = 20, spread = Math.min(80, radius) / 1.5;
-        bc.globalAlpha = 1 / samples;
-        for (let n = 0; n < samples; n++) {
-          const angle = n * Math.PI * 2 / samples;
-          bc.drawImage(base, Math.cos(angle) * spread, Math.sin(angle) * spread);
-        }
-        bc.globalAlpha = 1;
-      } else {
-        bc.save();
-        bc.filter = "blur(" + Math.max(.1, radius).toFixed(2) + "px)";
-        cover(bc, source);
-        bc.restore();
-      }
-      ctx.drawImage(blurred, 0, 0);
+
+    // Background fills 100% of the requested output size, but is only a
+    // duplicated extension. Cropping is allowed here, never in foreground.
+    if (blur) {
+      ctx.save();
+      ctx.filter = "blur(" + Math.max(0.1, radius).toFixed(2) + "px)";
+      place(ctx, source, bgX, bgY, bgW, bgH);
+      ctx.restore();
     } else {
-      cover(ctx, source);
+      place(ctx, source, bgX, bgY, bgW, bgH);
     }
 
-    // Second layer: unmodified original subject pixels through the predicted alpha.
-    if (useBlur) {
-      const sharp = document.createElement("canvas");
-      sharp.width = width;
-      sharp.height = height;
-      const sharpCtx = sharp.getContext("2d");
-      cover(sharpCtx, source);
+    // Main photo ALWAYS contains all four corners and keeps its aspect ratio.
+    // The mask governs sharpness, NOT positioning or cropping.
+    if (blur) {
+      const softForeground = document.createElement("canvas");
+      softForeground.width = width;
+      softForeground.height = height;
+      const softCtx = softForeground.getContext("2d");
+      if (!softCtx) throw new Error("Unable to create focus layer.");
+      softCtx.save();
+      softCtx.filter = "blur(" + Math.max(0.1, radius).toFixed(2) + "px)";
+      place(softCtx, source, fgX, fgY, fgW, fgH);
+      softCtx.restore();
+      ctx.drawImage(softForeground, 0, 0);
+
+      if (!mask) throw new Error("Subject mask missing; refusing an unprotected blur.");
+      const sharpSubject = document.createElement("canvas");
+      sharpSubject.width = width;
+      sharpSubject.height = height;
+      const sharpCtx = sharpSubject.getContext("2d");
+      if (!sharpCtx) throw new Error("Unable to create sharp subject layer.");
+      place(sharpCtx, source, fgX, fgY, fgW, fgH);
       sharpCtx.globalCompositeOperation = "destination-in";
-      cover(sharpCtx, mask);
+      place(sharpCtx, mask, fgX, fgY, fgW, fgH);
       sharpCtx.globalCompositeOperation = "source-over";
-      ctx.drawImage(sharp, 0, 0);
+      ctx.drawImage(sharpSubject, 0, 0);
+    } else {
+      place(ctx, source, fgX, fgY, fgW, fgH);
     }
 
     if (typeof watermarkFn === "function") watermarkFn(ctx, width, height, options);
