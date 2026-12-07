@@ -4,6 +4,7 @@ const DEFAULT_OPTS = {
   width: 1920,
   height: 1080,
   blur: 35,
+  backgroundBlurEnabled: true,
   bgDim: 0.8,
   bgSat: 0.75,
   format: "jpg",
@@ -33,6 +34,7 @@ const batchCountEl = $("batchCount");
 
 const w = $("w"), h = $("h");
 const blur = $("blur"), blurVal = $("blurVal");
+const backgroundBlurEnabled = $("backgroundBlurEnabled");
 const dim = $("dim"), dimVal = $("dimVal");
 const sat = $("sat"), satVal = $("satVal");
 const format = $("format");
@@ -111,7 +113,8 @@ function opts() {
   return {
     width: clampInt(w.value, 64, 8000) || DEFAULT_OPTS.width,
     height: clampInt(h.value, 64, 8000) || DEFAULT_OPTS.height,
-    blur: Number(blur.value) || DEFAULT_OPTS.blur,
+    blur: Number(blur.value),
+    backgroundBlurEnabled: backgroundBlurEnabled ? backgroundBlurEnabled.checked : true,
     bgDim: Number(dim.value) || DEFAULT_OPTS.bgDim,
     bgSat: Number(sat.value) || DEFAULT_OPTS.bgSat,
     format: String(format.value || DEFAULT_OPTS.format),
@@ -151,6 +154,7 @@ function applyDefaults() {
   w.value = DEFAULT_OPTS.width;
   h.value = DEFAULT_OPTS.height;
   blur.value = DEFAULT_OPTS.blur;
+  if (backgroundBlurEnabled) backgroundBlurEnabled.checked = DEFAULT_OPTS.backgroundBlurEnabled;
   dim.value = DEFAULT_OPTS.bgDim;
   sat.value = DEFAULT_OPTS.bgSat;
   format.value = DEFAULT_OPTS.format;
@@ -170,6 +174,7 @@ function applyDefaults() {
   if (watermarkY) watermarkY.value = DEFAULT_OPTS.watermarkY;
 
   blurVal.textContent = String(blur.value);
+  blur.disabled = backgroundBlurEnabled ? !backgroundBlurEnabled.checked : false;
   dimVal.textContent = Number(dim.value).toFixed(2);
   satVal.textContent = Number(sat.value).toFixed(2);
   updateWatermarkReadouts();
@@ -537,7 +542,7 @@ function drawWatermarkGroup(ctx, tw, th, o) {
 
 // === Core render: background cover + blur/dim/sat; foreground contain centered ===
 function drawBlurPad(ctx, fgImg, bgImg, tw, th, o) {
-  const blurPx = Math.max(0, Number(o.blur) || 0);
+  const blurPx = o.backgroundBlurEnabled === false ? 0 : Math.max(0, Number(o.blur) || 0);
   const bright = Math.max(0.1, Number(o.bgDim) || 1);
   const satv = Math.max(0, Number(o.bgSat) || 1);
   const mirrorOn = !!o.mirror;
@@ -713,6 +718,10 @@ if (sizePreset) {
 
 // === Events ===
 blur.addEventListener("input", () => blurVal.textContent = blur.value);
+if (backgroundBlurEnabled) backgroundBlurEnabled.addEventListener("change", () => {
+  blur.disabled = !backgroundBlurEnabled.checked;
+  refreshPreview();
+});
 dim.addEventListener("input", () => dimVal.textContent = Number(dim.value).toFixed(2));
 sat.addEventListener("input", () => satVal.textContent = Number(sat.value).toFixed(2));
 
