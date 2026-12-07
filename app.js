@@ -166,6 +166,7 @@ function applyDefaults() {
   blur.value = DEFAULT_OPTS.blur;
   if (backgroundBlurEnabled) backgroundBlurEnabled.checked = DEFAULT_OPTS.backgroundBlurEnabled;
   if (imageMode) imageMode.value = DEFAULT_OPTS.imageMode;
+  formatBeforeCutout = null;
   if (format) format.disabled = false;
   if (quality) quality.disabled = false;
   if (previewDrop) previewDrop.classList.remove("is-cutout");
@@ -894,6 +895,7 @@ if (watermarkDragHandle) {
 
 btnReset.addEventListener("click", async () => {
   applyDefaults();
+  updateImageModeUi();
   logLine(window.i18n?.t?.("reset_done") || "Reset to default.");
   if (previewFile) await refreshPreview();
 });
