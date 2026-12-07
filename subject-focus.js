@@ -107,7 +107,12 @@
   function draw(ctx, source, mask, width, height, options, watermarkFn) {
     const sw = Number(source.naturalWidth || source.width);
     const sh = Number(source.naturalHeight || source.height);
-    const scale = Math.max(width / sw, height / sh);
+    // A straightened source has an expanded canvas. Contain it to avoid
+    // cropping corners; unchanged photos keep the prior full-bleed behavior.
+    const hasStraightening = Math.abs(Number(options.straightenAngle) || 0) > 0.0001;
+    const scale = hasStraightening
+      ? Math.min(width / sw, height / sh)
+      : Math.max(width / sw, height / sh);
     const dx = (width - sw * scale) / 2;
     const dy = (height - sh * scale) / 2;
     const dw = sw * scale, dh = sh * scale;
