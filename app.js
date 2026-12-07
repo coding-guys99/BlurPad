@@ -5,6 +5,7 @@ const DEFAULT_OPTS = {
   height: 1080,
   blur: 35,
   backgroundBlurEnabled: true,
+  imageMode: "extended",
   bgDim: 0.8,
   bgSat: 0.75,
   format: "jpg",
@@ -35,6 +36,8 @@ const batchCountEl = $("batchCount");
 const w = $("w"), h = $("h");
 const blur = $("blur"), blurVal = $("blurVal");
 const backgroundBlurEnabled = $("backgroundBlurEnabled");
+const imageMode = $("imageMode");
+const focusStatus = $("focusStatus");
 const dim = $("dim"), dimVal = $("dimVal");
 const sat = $("sat"), satVal = $("satVal");
 const format = $("format");
@@ -87,6 +90,7 @@ let batchFiles = [];
 let bgFile = null;
 let previewRefreshTimer = null;
 let watermarkWasDragged = false;
+let previewRenderId = 0;
 
 const PRESETS = {
   free: null,
@@ -115,6 +119,7 @@ function opts() {
     height: clampInt(h.value, 64, 8000) || DEFAULT_OPTS.height,
     blur: Number(blur.value),
     backgroundBlurEnabled: backgroundBlurEnabled ? backgroundBlurEnabled.checked : true,
+    imageMode: imageMode?.value === "subject" ? "subject" : "extended",
     bgDim: Number(dim.value) || DEFAULT_OPTS.bgDim,
     bgSat: Number(sat.value) || DEFAULT_OPTS.bgSat,
     format: String(format.value || DEFAULT_OPTS.format),
@@ -155,6 +160,8 @@ function applyDefaults() {
   h.value = DEFAULT_OPTS.height;
   blur.value = DEFAULT_OPTS.blur;
   if (backgroundBlurEnabled) backgroundBlurEnabled.checked = DEFAULT_OPTS.backgroundBlurEnabled;
+  if (imageMode) imageMode.value = DEFAULT_OPTS.imageMode;
+  if (focusStatus) focusStatus.textContent = "";
   dim.value = DEFAULT_OPTS.bgDim;
   sat.value = DEFAULT_OPTS.bgSat;
   format.value = DEFAULT_OPTS.format;
@@ -590,25 +597,38 @@ function drawBlurPad(ctx, fgImg, bgImg, tw, th, o) {
 }
 
 async function renderToBlob(file, o, targetW, targetH, previewMode = false) {
-  const fgImg = await fileToImage(file);
-  const bgImg = bgFile ? await fileToImage(bgFile) : fgImg;
+  let fgImg, bgImg;
+  try {
+    fgImg = await fileToImage(file);
+    const subjectMode = o.imageMode === "subject";
+    bgImg = !subjectMode && bgFile ? await fileToImage(bgFile) : fgImg;
 
-  const canvas = document.createElement("canvas");
-  canvas.width = targetW;
-  canvas.height = targetH;
-  const ctx = canvas.getContext("2d", { alpha: false });
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("Canvas unavailable");
 
-  drawBlurPad(ctx, fgImg, bgImg, targetW, targetH, o);
+    if (subjectMode) {
+      const engine = window.BlurPadSubjectFocus;
+      if (!engine) throw new Error("主體辨識功能未載入，請重新整理頁面");
+      const mask = o.backgroundBlurEnabled && o.blur > 0
+        ? await engine.maskForFile(file, fgImg)
+        : null;
+      engine.draw(ctx, fgImg, mask, targetW, targetH, o, drawWatermarkGroup);
+    } else {
+      drawBlurPad(ctx, fgImg, bgImg, targetW, targetH, o);
+    }
 
-  const fmt = (o.format === "png") ? "image/png" : "image/jpeg";
-  const q = (fmt === "image/jpeg") ? clamp((o.quality || 90) / 100, 0.1, 1) : undefined;
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, fmt, q));
-  if (!blob) throw new Error("toBlob failed");
-
-  try { if (fgImg.__objectURL) URL.revokeObjectURL(fgImg.__objectURL); } catch {}
-  try { if (bgImg !== fgImg && bgImg.__objectURL) URL.revokeObjectURL(bgImg.__objectURL); } catch {}
-
-  return blob;
+    const fmt = (o.format === "png") ? "image/png" : "image/jpeg";
+    const q = (fmt === "image/jpeg") ? clamp((o.quality || 90) / 100, 0.1, 1) : undefined;
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, fmt, q));
+    if (!blob) throw new Error("toBlob failed");
+    return blob;
+  } finally {
+    try { if (fgImg?.__objectURL) URL.revokeObjectURL(fgImg.__objectURL); } catch {}
+    try { if (bgImg && bgImg !== fgImg && bgImg.__objectURL) URL.revokeObjectURL(bgImg.__objectURL); } catch {}
+  }
 }
 
 function updateWatermarkDragHandle() {
@@ -625,6 +645,7 @@ function updateWatermarkDragHandle() {
 }
 
 async function refreshPreview() {
+  const renderId = ++previewRenderId;
   if (!previewFile) {
     updateWatermarkDragHandle();
     return;
@@ -643,6 +664,7 @@ async function refreshPreview() {
     const ph = Math.max(1, Math.round(pw * (o.height / o.width)));
     const blob = await renderToBlob(previewFile, o, pw, ph, true);
 
+    if (renderId !== previewRenderId) return;
     const url = URL.createObjectURL(blob);
     previewImg.onload = () => URL.revokeObjectURL(url);
     previewImg.src = url;
@@ -651,7 +673,12 @@ async function refreshPreview() {
     btnExportOne.disabled = false;
     updateWatermarkDragHandle();
   } catch (e) {
-    previewEmpty.textContent = `Preview failed: ${e.message}`;
+    if (renderId === previewRenderId) {
+      previewEmpty.style.display = "block";
+      previewImg.style.display = "none";
+      btnExportOne.disabled = true;
+      previewEmpty.textContent = `Preview failed: ${e.message}`;
+    }
   }
 }
 
@@ -718,6 +745,11 @@ if (sizePreset) {
 
 // === Events ===
 blur.addEventListener("input", () => blurVal.textContent = blur.value);
+if (imageMode) imageMode.addEventListener("change", () => {
+  if (focusStatus) focusStatus.textContent = imageMode.value === "subject"
+    ? (window.i18n?.t?.("focus_start_hint") || "首次辨識需下載模型，照片在本機處理。") : "";
+  refreshPreview();
+});
 if (backgroundBlurEnabled) backgroundBlurEnabled.addEventListener("change", () => {
   blur.disabled = !backgroundBlurEnabled.checked;
   refreshPreview();
