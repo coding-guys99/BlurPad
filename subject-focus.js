@@ -68,8 +68,8 @@
         let sum = 0;
         for (let i = 0; i < mw * mh; i++) {
           const v = src[i * channels];
-          pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = v;
-          pixels[i * 4 + 3] = 255;
+          pixels[i * 4] = pixels[i * 4 + 1] = pixels[i * 4 + 2] = 255;
+          pixels[i * 4 + 3] = v;
           sum += v;
         }
         const coverage = sum / (mw * mh * 255);
