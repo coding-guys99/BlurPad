@@ -1,5 +1,22 @@
 # BlurPad Development Log
 
+## v1.4.0 — 2026-12-07
+
+### Added — Geometry Correction
+- Added manual photo straightening angle (-45° to +45°, 0.1° precision) with slider, numeric input and Reset.
+- Positive angles rotate counterclockwise; negative angles clockwise.
+- Each preview/export recomputes correction directly from the original decoded photo rather than repeatedly resampling an edited result.
+- Whole-image rotation expands the intermediate canvas to retain corners; it does not auto-crop, invent geometry, flatten perspective or alter individual equipment parts.
+- Extended Background mode uses the original background beneath the rotated foreground, avoiding opaque black corners.
+- Subject Focus rotates the source and its predicted subject mask together; straightened photos use contain rather than cover to prevent cropping.
+- Photo straightening is included in live preview, individual JPG/PNG exports and batch ZIP outputs, with the same angle for each image.
+- Existing watermark stays an independent overlay, not rotated with the source.
+
+### Delivery / verification
+- Added `geometry-correction.js`, updated `app.js`, `subject-focus.js`, and bilingual UI text.
+- Updated JS cache keys to v1.4.0.
+- Static syntax, wiring, and mathematical rotation checks performed. Visual browser validation with sample photos remains necessary.
+
 ## v1.3.0 — 2026-12-07
 
 ### Added — AI Subject Focus
