@@ -9,6 +9,7 @@
   const MODEL_SIDE = 512;
   let enginePromise = null;
   let maskCache = new WeakMap();
+  let failedFiles = new WeakMap();
   let inferenceQueue = Promise.resolve();
 
   function report(message) {
@@ -147,6 +148,7 @@
 
   async function maskForFile(file, source) {
     if (!file) throw new Error("沒有可辨識的圖片");
+    if (failedFiles.has(file)) throw failedFiles.get(file);
     if (maskCache.has(file)) return maskCache.get(file);
 
     // All files are serialized: slider updates reuse the same promise, and
@@ -157,6 +159,7 @@
     try { return await task; }
     catch (error) {
       maskCache.delete(file);
+      failedFiles.set(file, error);
       report("主體辨識失敗：" + (error?.message || error));
       throw error;
     }
@@ -237,6 +240,6 @@
     maskForFile,
     draw,
     report,
-    clear() { maskCache = new WeakMap(); generation++; report(""); },
+    clear() { maskCache = new WeakMap(); failedFiles = new WeakMap(); report(""); },
   };
 })();
