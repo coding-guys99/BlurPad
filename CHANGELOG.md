@@ -1,5 +1,22 @@
 # BlurPad Development Log
 
+## v1.5.0 — 2026-12-07
+
+### Added — AI transparent cutout / remove background
+- Added a third Image Processing Mode: AI 去背／摳圖 (Transparent PNG), alongside Extended Background and Subject Focus.
+- Reuses the existing on-device 512px subject segmentation mask, without inventing or replacing the subject's appearance.
+- Applies the mask with Canvas `destination-in`, preserving actual alpha transparency and the original decoded subject pixels.
+- Uses `contain` to preserve the entire source aspect ratio within the selected custom output dimensions, and aligns the original image and alpha mask exactly.
+- Supports existing photo straightening/mirroring before cutting out, with source/mask transformed together.
+- Preview displays an editor-only checkerboard; checkerboard pattern is NEVER included in the exported image.
+- Forces lossless PNG when in cutout mode; remembers the user's previous JPG/PNG selection when leaving cutout mode.
+- Cutout mode skips extended backgrounds, blur, watermarks and other opaque compositing.
+- Single-file export and batch ZIP both use the same transparent PNG renderer; failed segmentations are reported rather than exporting opaque or blank output.
+
+### Verification and limits
+- Confirmed syntax, code paths, preview checkerboard wiring, PNG format and transparent canvas configuration.
+- Actual browser inference and detailed hair, glass, and equipment-edge visual QA remain necessary; a 512px mask cannot guarantee pixel-perfect extraction.
+
 ## v1.4.2 — 2026-12-07
 
 ### Fixed — Custom output dimensions and subject cropping
