@@ -123,7 +123,7 @@ function opts() {
     height: clampInt(h.value, 64, 8000) || DEFAULT_OPTS.height,
     blur: Number(blur.value),
     backgroundBlurEnabled: backgroundBlurEnabled ? backgroundBlurEnabled.checked : true,
-    imageMode: imageMode?.value === "subject" ? "subject" : "extended",
+    imageMode: ["subject", "cutout"].includes(imageMode?.value) ? imageMode.value : "extended",
     straightenAngle: clamp(Number(straightenAngle?.value ?? DEFAULT_OPTS.straightenAngle), -45, 45),
     bgDim: Number(dim.value) || DEFAULT_OPTS.bgDim,
     bgSat: Number(sat.value) || DEFAULT_OPTS.bgSat,
@@ -166,6 +166,9 @@ function applyDefaults() {
   blur.value = DEFAULT_OPTS.blur;
   if (backgroundBlurEnabled) backgroundBlurEnabled.checked = DEFAULT_OPTS.backgroundBlurEnabled;
   if (imageMode) imageMode.value = DEFAULT_OPTS.imageMode;
+  if (format) format.disabled = false;
+  if (quality) quality.disabled = false;
+  if (previewDrop) previewDrop.classList.remove("is-cutout");
   if (straightenAngle) straightenAngle.value = String(DEFAULT_OPTS.straightenAngle);
   if (straightenNumber) straightenNumber.value = String(DEFAULT_OPTS.straightenAngle);
   if (focusStatus) focusStatus.textContent = "";
@@ -611,25 +614,28 @@ async function renderToBlob(file, o, targetW, targetH, previewMode = false) {
     const geometry = window.BlurPadGeometry;
     if (Math.abs(angle) > 0.0001 && !geometry) throw new Error("Geometry module unavailable. Refresh the page.");
     const correctedImg = Math.abs(angle) > 0.0001 ? geometry.rotateExpanded(fgImg, angle) : fgImg;
-    const subjectMode = o.imageMode === "subject";
-    bgImg = !subjectMode && bgFile ? await fileToImage(bgFile) : fgImg;
+    const segmentedMode = o.imageMode === "subject" || o.imageMode === "cutout";
+    bgImg = !segmentedMode && bgFile ? await fileToImage(bgFile) : fgImg;
 
     const canvas = document.createElement("canvas");
     canvas.width = targetW;
     canvas.height = targetH;
-    const ctx = canvas.getContext("2d", { alpha: false });
+    const ctx = canvas.getContext("2d", { alpha: o.imageMode === "cutout" });
     if (!ctx) throw new Error("Canvas unavailable");
 
-    if (subjectMode) {
+    if (segmentedMode) {
       const engine = window.BlurPadSubjectFocus;
       if (!engine) throw new Error("主體辨識功能未載入，請重新整理頁面");
-      const originalMask = o.backgroundBlurEnabled && o.blur > 0
-        ? await engine.maskForFile(file, fgImg)
-        : null;
+      const mustSegment = o.imageMode === "cutout" || (o.backgroundBlurEnabled && o.blur > 0);
+      const originalMask = mustSegment ? await engine.maskForFile(file, fgImg) : null;
       const mask = originalMask && Math.abs(angle) > 0.0001
         ? geometry.rotateExpanded(originalMask, angle)
         : originalMask;
-      engine.draw(ctx, correctedImg, mask, targetW, targetH, o, drawWatermarkGroup);
+      if (o.imageMode === "cutout") {
+        engine.cutout(ctx, correctedImg, mask, targetW, targetH, o);
+      } else {
+        engine.draw(ctx, correctedImg, mask, targetW, targetH, o, drawWatermarkGroup);
+      }
     } else {
       // Keep unrotated original as the extended background. Only the sharp
       // foreground is straightened, so blank rotated corners show the real
@@ -637,7 +643,7 @@ async function renderToBlob(file, o, targetW, targetH, previewMode = false) {
       drawBlurPad(ctx, correctedImg, bgImg, targetW, targetH, o);
     }
 
-    const fmt = (o.format === "png") ? "image/png" : "image/jpeg";
+    const fmt = (o.imageMode === "cutout" || o.format === "png") ? "image/png" : "image/jpeg";
     const q = (fmt === "image/jpeg") ? clamp((o.quality || 90) / 100, 0.1, 1) : undefined;
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, fmt, q));
     if (!blob) throw new Error("toBlob failed");
@@ -650,7 +656,7 @@ async function renderToBlob(file, o, targetW, targetH, previewMode = false) {
 
 function updateWatermarkDragHandle() {
   if (!watermarkDragHandle || !previewDrop || !watermarkEnabled) return;
-  const show = !!previewFile && watermarkEnabled.checked;
+  const show = !!previewFile && watermarkEnabled.checked && imageMode?.value !== "cutout";
   watermarkDragHandle.hidden = !show;
   if (!show) return;
 
@@ -676,6 +682,7 @@ async function refreshPreview() {
   try {
     const o = opts();
     previewDrop.style.aspectRatio = `${o.width} / ${o.height}`;
+    previewDrop.classList.toggle("is-cutout", o.imageMode === "cutout");
 
     const pw = 960;
     const ph = Math.max(1, Math.round(pw * (o.height / o.width)));
@@ -772,9 +779,22 @@ straightenNumber?.addEventListener("change", () => updateStraighten(straightenNu
 straightenReset?.addEventListener("click", () => updateStraighten(0));
 
 blur.addEventListener("input", () => blurVal.textContent = blur.value);
+function updateImageModeUi() {
+  const cutout = imageMode?.value === "cutout";
+  if (format) format.disabled = cutout;
+  if (quality) quality.disabled = cutout || format?.value !== "jpg";
+  if (previewDrop) previewDrop.classList.toggle("is-cutout", cutout);
+  if (focusStatus) {
+    focusStatus.textContent = cutout
+      ? (window.i18n?.t?.("cutout_mode_hint") || "背景將保持透明，匯出固定為 PNG；不加入水印。")
+      : imageMode?.value === "subject"
+        ? (window.i18n?.t?.("focus_start_hint") || "首次辨識需要下載模型，照片在本機處理。")
+        : "";
+  }
+  updateWatermarkDragHandle();
+}
 if (imageMode) imageMode.addEventListener("change", () => {
-  if (focusStatus) focusStatus.textContent = imageMode.value === "subject"
-    ? (window.i18n?.t?.("focus_start_hint") || "首次辨識需下載模型，照片在本機處理。") : "";
+  updateImageModeUi();
   refreshPreview();
 });
 if (backgroundBlurEnabled) backgroundBlurEnabled.addEventListener("change", () => {
@@ -790,6 +810,7 @@ sat.addEventListener("input", () => satVal.textContent = Number(sat.value).toFix
 });
 
 if (mirror) mirror.addEventListener("change", refreshPreview);
+format?.addEventListener("change", updateImageModeUi);
 
 if (watermarkEnabled) {
   watermarkEnabled.addEventListener("change", () => {
@@ -902,7 +923,7 @@ btnExportOne.addEventListener("click", async () => {
   try {
     const blob = await renderToBlob(previewFile, o, o.width, o.height, false);
     const base = sanitizeName(getBaseName(previewFile));
-    const filename = `${base}_${o.width}x${o.height}.${o.format}`;
+    const filename = `${base}_${o.width}x${o.height}.${o.imageMode === "cutout" ? "png" : o.format}`;
     downloadBlob(blob, filename);
     setProgress({ total: 1, done: 1, ok: 1, fail: 0, current: previewFile.name });
     logLine(`${window.i18n?.t?.("export_done") || "Done."} ${filename}`);
@@ -967,7 +988,7 @@ btnRunBatch.addEventListener("click", async () => {
       setProgress({ total: batchFiles.length, done: doneN, ok: okN, fail: failN, current: file.name });
       const blob = await renderToBlob(file, o, o.width, o.height, false);
       const base = sanitizeName(getBaseName(file));
-      const filename = `${base}_${o.width}x${o.height}.${o.format}`;
+      const filename = `${base}_${o.width}x${o.height}.${o.imageMode === "cutout" ? "png" : o.format}`;
       zip.file(filename, blob);
       okN++;
       logLine(`✓ ${file.name}`);
@@ -989,6 +1010,7 @@ btnRunBatch.addEventListener("click", async () => {
 });
 
 applyDefaults();
+updateImageModeUi();
 setProgress({ total: 0, done: 0, ok: 0, fail: 0, current: "" });
 
 (function initAdDock(){
